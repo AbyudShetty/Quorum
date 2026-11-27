@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { closeRelayConnections, KeychainCredentialStore } from '@quorum/adapter-mcp';
-import { defaultDataDir } from '@quorum/local';
+import { defaultDataDir, localServerPaused, resumeLocalServer } from '@quorum/local';
 import { type CliEnv, ensureSetUp, main } from './cli.js';
 import { ensureLocalServer } from './local-server.js';
 
@@ -27,13 +27,14 @@ export const keychainService = (
 const NO_SETUP = new Set(['hook', 'mcp', 'setup', 'uninstall', 'relay', 'serve', 'doctor']);
 
 export const runFromProcess = async (argv: string[]): Promise<number> => {
-  const env = processEnv();
+  const env = processEnv(argv[0]);
+  if (argv[0] === 'serve') await resumeLocalServer(defaultDataDir());
   // Install scripts turned off (or Quorum installed again elsewhere): set up on first use (D-20).
   if (!NO_SETUP.has(argv[0] ?? '')) await ensureSetUp(env);
   return main(argv, env);
 };
 
-const processEnv = (): CliEnv => ({
+const processEnv = (command: string | undefined): CliEnv => ({
   out: (text) => process.stdout.write(text),
   err: (text) => process.stderr.write(text),
   store: new KeychainCredentialStore(keychainService()),
@@ -60,13 +61,22 @@ const processEnv = (): CliEnv => ({
     return Buffer.concat(chunks).toString('utf8');
   },
   // Commands start the local server when it is not running (ARCHITECTURE §8.2).
-  startServer: (dataDir) =>
-    ensureLocalServer(dataDir, {
+  startServer: async (dataDir) => {
+    if (command === 'mcp') {
+      if (await localServerPaused(dataDir)) return;
+    } else {
+      await resumeLocalServer(dataDir);
+    }
+    await ensureLocalServer(dataDir, {
       // Loaded only when a server must be started, so commands stay light otherwise.
       start: async () => {
+        // Managed Windows hook runners can wait for a detached descendant even after this
+        // short-lived CLI exits. The long-lived MCP process owns server startup/recovery.
+        if (command === 'hook' || (await localServerPaused(dataDir))) return;
         (await import('@quorum/server')).spawnLocalServer(dataDir);
       },
-    }),
+    });
+  },
 });
 
 /** `quorum mcp` keeps serving over stdio after `main` returns; it ends when its vendor does. */

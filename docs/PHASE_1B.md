@@ -49,7 +49,7 @@ The compatibility follow-up removes the Node-24-only test prerequisite. The pack
 Node-API 10 runtimes (22.14+, 23.6+, and newer majors), with real mixed-process relay tests
 through Node 27 prerelease. Setup refreshes hooks when the Node executable changes; native
 guards prevent old-runtime crashes and bounded proof scans address Windows filesystem load.
-Local checks: 1001 passed / 35 skipped on Node 25.2.0, plus six passing mixed-runtime pairs on
+Local checks: 1007 passed / 35 skipped on Node 25.2.0, plus six passing mixed-runtime pairs on
 Windows x64. Linux/macOS checks are configured in CI and await GitHub execution. Details:
 [COMPATIBILITY.md](COMPATIBILITY.md), [candidate and checksum](PHASE_1B_CANDIDATE.md).
 
@@ -58,3 +58,9 @@ timeouts and identity errors from `quorum stop`. The client fix retains verified
 attachment/window, serializes wake scans and backs off readiness checks without changing quotas
 or pinned identity verification. The rebuilt candidate passes automated checks; both maintainers
 must reinstall it, restart old vendor/MCP processes and retry the live exit run.
+
+The November 8 Codex-to-Codex trial demonstrated message delivery but hit 60-second hooks on
+Abyud's laptop. A Windows process-lifetime reproduction led to moving home startup/recovery into
+the persistent MCP process; short hooks no longer spawn background descendants. Manual stop
+pauses recovery until foreground use, and registered windows no longer depend on shell-parent
+PID liveness. The required mixed-vendor exit run and live confirmation of these fixes remain open.

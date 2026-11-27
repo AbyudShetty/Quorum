@@ -19,9 +19,13 @@ This is a private manual-test candidate, not a phase exit or public release.
 - Read-only `quorum doctor`, BOM-aware settings reads, preserved unreadable config and private
   setup-state creation, with separate checks of relay HTTP and WebSocket reachability.
 - November 6 MCP rate-limit fix: keep separate verified clients for each attachment/window and
-  pinned target, serialize wake scans, and stop watchers for exited vendor processes. Readiness
+  pinned target, serialize wake scans, and retire watchers absent from registered state. Readiness
   respects HTTP 429 Retry-After without spawning replacements; throttled identity checks,
   including `quorum stop`, report a busy server without sending credentials or signalling it.
+- November 8 hook lifetime fix: MCP owns home startup/recovery; short-lived hooks wait without
+  spawning detached descendants. Explicit stop pauses background recovery until foreground use,
+  and late starters honor the pause. Registered Codex windows survive the exit of a hook's shell
+  parent; actual daemon thread state still gates idle wakes. No timeout or permission changes.
 
 Details: [adapter hardening](PHASE_1B_ADAPTER_HARDENING.md),
 [rotation RFC and approval record](rfcs/ID_ROTATION.md).
@@ -29,11 +33,13 @@ Details: [adapter hardening](PHASE_1B_ADAPTER_HARDENING.md),
 ## Verification and artifact
 
 `npm run check` passed on **Node 25.2.0** after the compatibility fixes: formatting, ESLint,
-TypeScript, build and the complete suite (**1001 tests passed, 35 skipped; 74 test files passed**).
+TypeScript, build and the complete suite (**1007 tests passed, 35 skipped; 75 test files passed**).
+Real-process regressions cover MCP startup before a tool call, independent hook exit, manual
+stop/resume with a live maintenance timer, paused starters and cold hooks without an MCP owner.
 The skipped standalone-contract/opt-in cases do not replace live vendor/network exit evidence.
 The real and fake contract targets run in the normal suite. These results do not close the phase.
 
-`npm run pack:release` rebuilt `deploy/npm/out/quorumhq-quorum-0.1.0.tgz` (105 files). A fresh
+`npm run pack:release` rebuilt `deploy/npm/out/quorumhq-quorum-0.1.0.tgz` (106 files). A fresh
 isolated install with scripts disabled passed native module loading, CLI startup, automatic
 setup, SQLite migration and real TLS relay tests under every runtime pair below. The
 packaged dependency manifest requires patched Fastify `^5.12.8` and Zod `^4.6.7` minimums.
@@ -59,15 +65,15 @@ CI jobs exercise the package on those OS runners. Node 27 is currently prereleas
 SHA-256:
 
 ```text
-cd3c0673c80e015b23563e35ea88e6119603997188df1397cd35aaa1aeb06e65
+f77c379c86faad06d541ba6b2585153e8ccc50e8d0382af51873aef77eea847b
 ```
 
 Additional Node executables live only in ignored test storage; the system Node installation was
-not changed. Smoke tests use disposable profiles. The earlier compatibility candidate was installed
-globally and the old `@quorum/cli` link is absent. The November 6 HTTP 429 fix was verified in an
+not changed. Smoke tests use disposable profiles. The earlier candidate was installed globally
+and the old `@quorum/cli` link is absent. The November 8 process-lifetime fix was verified in an
 isolated prefix; reinstall it globally after closing old vendor/MCP processes. The rebuilt tarball
-is dated November 6 at 04:35 IST; it replaces the 02:04 build and its `3215058c...` checksum.
-The earlier 911/958/993-test results and checksums describe older builds. Do not identify the candidate
+is dated November 8 at 02:52 IST; it replaces November 6's `cd3c0673...` build and earlier packages.
+The earlier 911/958/993/1001-test results and checksums describe older builds. Do not identify the candidate
 by its `0.1.0` filename alone. The expanded GitHub CI matrix must pass before release.
 
 ## Remaining gates
@@ -76,6 +82,11 @@ The preliminary November 6 Codex 0.166.0 run hit the local HTTP 429 feedback loo
 [COMPATIBILITY.md](COMPATIBILITY.md). It is not passing live evidence. Both laptops must install
 the rebuilt candidate and restart old vendor/MCP processes before retrying. The client fix does
 not require another relay deployment if the revised Worker has already been deployed.
+November 8 Codex-to-Codex screenshots demonstrate explicit pairing and message delivery, but
+Abyud's prompt hooks timed out. A disposable managed-Windows reproduction confirmed that the
+command remained open until its detached background server was stopped, despite the launcher's
+exit. The rebuilt fix passes process tests; live confirmation, idle delivery and the required
+Claude-to-Codex exit run remain pending. Do not infer phase acceptance from the delivered message.
 
 1. **Hosted Worker update:** deploy the revised source using the maintainer guide in
    `packages/relay/worker/README.md`; record the deployment. Local tests do not update the hosted copy.
@@ -117,17 +128,19 @@ See [the advisory](https://github.com/advisories/GHSA-g3hv-75wg-m249) and
 
 ## Changed files
 
-The human committed the earlier rotation, hardening and compatibility work. This follow-up fixes
-the local MCP HTTP 429 feedback loop. Use `git status --short` and `git diff` before staging.
+The human committed the earlier hardening and HTTP 429 fixes. This follow-up fixes Windows hook
+process lifetimes, background recovery/stop behavior and shell-parent PID handling.
+Use `git status --short` and `git diff` before staging.
 
 - Changelog/docs: `CHANGELOG.md`, `docs/{COMPATIBILITY.md,PHASE_1B.md,PHASE_1B_CANDIDATE.md,PHASE_1B_EXIT_TEST.md}`.
-- MCP client: `packages/adapter-mcp/src/client.ts`, `packages/adapter-mcp/test/client.test.ts`.
-- CLI: `packages/cli/src/{cli.ts,local-server.ts,pairing-clients.ts}`.
-- CLI regressions: `packages/cli/test/{cli.test.ts,reconnect.test.ts,local-server.test.ts,pairing-clients.test.ts}`.
+- CLI: `packages/cli/src/{cli.ts,local-server.ts,pairing-clients.ts,run.ts}`.
+- CLI regressions: `packages/cli/test/{local-server.test.ts,pairing-clients.test.ts,process-lifecycle.test.ts}`.
+- Private local state: `packages/local/src/{index.ts,server-control.ts}`.
+- Background entry: `packages/server/src/local/serve-main.ts`.
 
-Security properties touched: INV-7/34 for separate window-bound clients and unchanged per-call
-session proofs, INV-23 for retaining the existing request quota, and INV-24 for pinned-key
-verification, restart recovery and withholding credentials/signals on throttled identity checks.
+Security properties touched: INV-10 for the unchanged fixed server command, INV-22/25 for the
+loopback home and private pause marker, INV-24 for the identity check before signalling, and
+INV-29/34 for registered-window wake handling without shell PID inference or new pairing authority.
 No invariant, wire schema, credential storage rule or phase gate is weakened.
 
 ## Commands for the human
@@ -137,8 +150,8 @@ Review the files, then run these from the repository root after the recorded che
 
 ```powershell
 git diff --check
-git add -- CHANGELOG.md docs/COMPATIBILITY.md docs/PHASE_1B.md docs/PHASE_1B_CANDIDATE.md docs/PHASE_1B_EXIT_TEST.md packages/adapter-mcp/src/client.ts packages/adapter-mcp/test/client.test.ts packages/cli/src/cli.ts packages/cli/src/local-server.ts packages/cli/src/pairing-clients.ts packages/cli/test/cli.test.ts packages/cli/test/reconnect.test.ts packages/cli/test/local-server.test.ts packages/cli/test/pairing-clients.test.ts
-git commit -m "Fix MCP reconnect storms and local server rate-limit handling"
+git add -- CHANGELOG.md docs/COMPATIBILITY.md docs/PHASE_1B.md docs/PHASE_1B_CANDIDATE.md docs/PHASE_1B_EXIT_TEST.md packages/cli/src/cli.ts packages/cli/src/local-server.ts packages/cli/src/pairing-clients.ts packages/cli/src/run.ts packages/cli/test/local-server.test.ts packages/cli/test/pairing-clients.test.ts packages/cli/test/process-lifecycle.test.ts packages/local/src/index.ts packages/local/src/server-control.ts packages/server/src/local/serve-main.ts
+git commit -m "Fix Windows hook timeouts and MCP server lifecycle"
 git push
 ```
 

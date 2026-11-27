@@ -81,13 +81,30 @@ support interoperability; they do not replace the two-person Phase 1b exit run.
 The November 6 live run exposed an HTTP 429 feedback loop: repeated MCP wake scans opened fresh
 clients, exhausting the 120/minute unauthenticated quota; readiness polling then mistook throttling
 for a dead server. MCP processes now retain separate verified clients per attachment/window and
-pinned remote target. Wake scans do not overlap or monitor exited vendor processes. Readiness
+pinned remote target. Wake scans do not overlap and use registered windows rather than shell PID
+liveness; a hook's parent can be a short-lived cmd/PowerShell process. The daemon's actual thread
+state controls which registered Codex windows are open or idle. Readiness
 checks honor Retry-After without spawning or repeatedly polling; a throttled identity handshake,
 including `quorum stop`, reports `rate.limited` and never sends credentials or signals a process.
 The quota and pinned identity handshake remain unchanged. After installing this fix, close old
 vendor sessions to stop their old MCP processes, wait for the reported cooldown if necessary,
 then run `quorum stop`, `quorum setup` and `quorum doctor` before resuming the same conversations.
 Use the rebuilt package on both laptops; a relay redeployment is unnecessary for this client fix.
+
+The November 8 run delivered a Codex-to-Codex message, but the sending/receiving screenshots also
+showed 60-second prompt-hook timeouts on Abyud's laptop. The command log recorded ID creation in
+about 1–2 seconds and attach in under 3 seconds. A disposable Windows reproduction then showed a
+launcher exiting while its managed command stayed open until the detached server was stopped.
+The persistent MCP process now starts and recovers the home, including before the first tool call;
+short-lived hooks only wait for readiness. They do not start background descendants. If no MCP
+owner is available, a cold command hook reports its readiness failure before the vendor timeout.
+Ordinary unjoined hooks still contact no server and acquire no ID.
+
+Explicit `quorum stop` records a private local pause so background maintenance does not immediately
+undo it. A foreground command/hook needing the home, or `quorum serve --local`, clears that pause.
+Late background starters honor it too. This changes no wire schema, key pinning, consent or
+credential rules. Restart old vendor/MCP processes after installing the rebuilt package; do not
+increase vendor timeouts or change their sandbox/approval settings to hide this failure.
 
 Before a live run, use `quorum doctor` on both devices (or `quorum doctor --offline` without
 network checks). It checks the current runtime/launcher, private data directory, setup receipt,

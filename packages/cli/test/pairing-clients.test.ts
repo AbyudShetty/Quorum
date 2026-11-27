@@ -1,10 +1,33 @@
 import type { QuorumClient } from '@quorum/adapter-mcp';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { saveHookState, savePairing } from '@quorum/adapter-hooks';
 import { describe, expect, it, vi } from 'vitest';
-import { createPairingClientCache } from '../src/pairing-clients.js';
+import { createPairingClientCache, registeredPairingWindows } from '../src/pairing-clients.js';
 
 const client = () => ({ session: undefined }) as unknown as QuorumClient;
 
 describe('verified pairing clients', () => {
+  it('retains the registered Codex window after its hook shell parent has exited', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'quorum-shell-parent-'));
+    try {
+      await savePairing(root, {
+        'codex:thread-a': { id: 'QRM-1111-1111-1111', attachment: 'at_a' },
+        'claude-code:thread-b': { id: 'QRM-2222-2222-2222', attachment: 'at_b' },
+      });
+      await saveHookState(root, 'at_a', {
+        sessions: { 'thread-a': 'sess_a' },
+        windows: { sess_a: { key: 'thread-a', label: 'codex@test-1', vendorPid: 2147483647 } },
+      });
+      expect(await registeredPairingWindows(root, 'codex')).toEqual([
+        { key: 'codex:thread-a', attachment: 'at_a', window: 'sess_a', activeAtMs: 0 },
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('reuses one handshake for repeated and simultaneous calls of the same window', async () => {
     const connect = vi.fn(() => Promise.resolve(client()));
     const cache = createPairingClientCache(connect);

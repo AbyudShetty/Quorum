@@ -12,6 +12,7 @@ export {
   writePrivateFile,
 } from './data-dir.js';
 export { discoveryPath, readDiscovery, removeDiscovery, writeDiscovery } from './discovery.js';
+export { localServerPaused, pauseLocalServer, resumeLocalServer } from './server-control.js';
 export {
   acquireStartLock,
   isProcessAlive,

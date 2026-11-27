@@ -4,11 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writeDiscovery } from '@quorum/local';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ensureLocalServer, liveServer } from '../src/local-server.js';
+import { ensureLocalServer, liveServer, maintainLocalServer } from '../src/local-server.js';
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.useRealTimers();
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
@@ -40,6 +41,37 @@ const published = async (handler: RequestListener) => {
 };
 
 describe('local readiness under rate limiting', () => {
+  it('maintains readiness without overlapping checks and stops on MCP shutdown', async () => {
+    vi.useFakeTimers();
+    let release: (() => void) | undefined;
+    const ensure = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const stop = maintainLocalServer(ensure, 1000);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(ensure).toHaveBeenCalledTimes(1);
+    release?.();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(ensure).toHaveBeenCalledTimes(2);
+    release?.();
+    await stop();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(ensure).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries a failed readiness check without rejecting the MCP lifecycle', async () => {
+    vi.useFakeTimers();
+    const ensure = vi.fn(() => Promise.resolve());
+    ensure.mockRejectedValueOnce(new Error('server temporarily unavailable'));
+    const stop = maintainLocalServer(ensure, 1000);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(ensure).toHaveBeenCalledTimes(2);
+    await stop();
+  });
+
   it('does not spawn or poll repeatedly when a running server returns 429', async () => {
     let probes = 0;
     const dir = await published((_req, res) => {

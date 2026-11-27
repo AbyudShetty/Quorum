@@ -25,6 +25,7 @@ import {
   defaultDataDir,
   ensurePrivateDir,
   writePrivateFile,
+  pauseLocalServer,
   readRemoteConfig,
   type RemoteConfig,
   relayLinkUrl,
@@ -85,7 +86,6 @@ import {
   HOOK_EVENTS,
   HOOK_VENDORS,
   linkedAttachment,
-  loadHookState,
   loadPairing,
   newRequests,
   pairingKey,
@@ -115,7 +115,7 @@ import {
   watchForMail,
 } from '@quorum/adapter-hooks';
 import { openCodexDaemon } from '@quorum/codex-bridge';
-import { liveServer, ServerStartError } from './local-server.js';
+import { liveServer, maintainLocalServer, ServerStartError } from './local-server.js';
 import {
   type ConfigChange,
   type QuorumCommand,
@@ -127,7 +127,7 @@ import { removeUserConfig, writeUserConfig } from './user-config.js';
 import { preparePairingToolCall, resolvePairingToolCall } from './pairing-tools.js';
 import { vendorConfigPaths, type VendorConfigEnv } from './vendor-paths.js';
 import { doctor } from './doctor.js';
-import { createPairingClientCache } from './pairing-clients.js';
+import { createPairingClientCache, registeredPairingWindows } from './pairing-clients.js';
 
 export interface CliEnv {
   out: (text: string) => void;
@@ -637,6 +637,7 @@ const stop = async (args: string[], env: CliEnv): Promise<number> => {
   const dataDir = dataDirOf(env);
   const found = await readDiscovery(dataDir);
   if (!found) {
+    await pauseLocalServer(dataDir);
     env.out('No local Quorum server is running.\n');
     return 0;
   }
@@ -644,10 +645,12 @@ const stop = async (args: string[], env: CliEnv): Promise<number> => {
     await connect(env, HUMAN_CREDENTIAL_KEY, { autoStart: false });
   } catch (error) {
     if (!(error instanceof UnreachableError)) throw error; // identity failure: signal nothing
+    await pauseLocalServer(dataDir);
     await removeStaleFiles(dataDir, found.instance_id);
     env.out('The local server was not running; removed the files it left behind.\n');
     return 0;
   }
+  await pauseLocalServer(dataDir);
   (env.killServer ?? ((pid) => process.kill(pid, 'SIGTERM')))(found.pid);
   // Done when the process is gone or the server no longer answers (it closed cleanly).
   for (let waited = 0; waited < 10_000; waited += 100) {
@@ -1517,32 +1520,10 @@ const mcpWindow = async (
  */
 const pairingMcp = async (vendor: HookVendor, env: CliEnv): Promise<number> => {
   const dataDir = dataDirOf(env);
-  /** Paired sessions of this vendor with their windows, newest activity first. */
-  const candidates = async () => {
-    const sessions = await loadPairing(dataDir);
-    const found: {
-      key: string;
-      attachment: string;
-      window: string;
-      vendorPid: number;
-      activeAtMs: number;
-    }[] = [];
-    for (const [key, session] of Object.entries(sessions)) {
-      if (!key.startsWith(`${vendor}:`)) continue;
-      const state = await loadHookState(dataDir, session.attachment);
-      for (const [window, w] of Object.entries(state.windows ?? {})) {
-        if (!isProcessAlive(w.vendorPid)) continue;
-        found.push({
-          key,
-          attachment: session.attachment,
-          window,
-          vendorPid: w.vendorPid,
-          activeAtMs: w.activeAtMs ?? 0,
-        });
-      }
-    }
-    return found.sort((a, b) => b.activeAtMs - a.activeAtMs);
-  };
+  // Eagerly start and recover the home from this persistent process. A hook must not leave a
+  // background descendant which its managed Windows runner waits for (or kills at timeout).
+  const startServer = env.startServer;
+  const stopMaintenance = startServer ? maintainLocalServer(() => startServer(dataDir)) : undefined;
   const clients = createPairingClientCache((attachment) => connect(env, attachment));
   const targetOf = async (attachment: string, window: string) => {
     const saved = await loadAttachment(dataDir, attachment);
@@ -1563,7 +1544,7 @@ const pairingMcp = async (vendor: HookVendor, env: CliEnv): Promise<number> => {
   const wakers = new Map<string, { signature: string; stop: () => Promise<void> }>();
   const keepWakersCurrent = async () => {
     const active = new Set<string>();
-    for (const { key, attachment, window } of await candidates()) {
+    for (const { key, attachment, window } of await registeredPairingWindows(dataDir, vendor)) {
       if (active.has(attachment)) continue;
       active.add(attachment);
       const target = await targetOf(attachment, window).catch(() => undefined);
@@ -1621,6 +1602,7 @@ const pairingMcp = async (vendor: HookVendor, env: CliEnv): Promise<number> => {
   const goodbye = async () => {
     closing = true;
     if (wakeTimer) clearInterval(wakeTimer);
+    await stopMaintenance?.();
     await wakeScan;
     await Promise.all([...wakers.values()].map((w) => w.stop()));
   };

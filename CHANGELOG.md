@@ -16,9 +16,18 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Windows hook process lifetime: the long-lived MCP process now starts and recovers the local
+  home; short-lived vendor hooks wait for readiness without spawning detached descendants that
+  managed command runners may keep waiting for. Explicit `quorum stop` pauses background recovery
+  until a foreground command/hook requests readiness, and late background starters honor it.
+  Registered Codex windows are no longer discarded when a hook's short-lived shell parent exits;
+  actual daemon thread state still controls idle wakes. Process-level tests cover MCP-owned cold
+  startup, independent hook exit, stop/resume, paused starters and cold hooks without an MCP owner.
+  No timeout increase, approval bypass, protocol change or plaintext credential fallback
+  (INV-10/22/24/25/29/34).
 - Prevent MCP wake scans from exhausting the local server's unauthenticated request quota:
   reuse verified clients separately for each attachment/window and pinned remote target, serialize
-  wake scans, and stop watchers for exited vendor processes. HTTP 429 health checks honor a bounded
+  wake scans, and retire watchers absent from registered state. HTTP 429 health checks honor a bounded
   Retry-After cooldown and never spawn replacement servers; throttled identity checks report
   `rate.limited` rather than a false identity failure. `quorum stop` still verifies identity before
   signalling and retains discovery on throttling. Quotas, session proofs and pinned-key checks

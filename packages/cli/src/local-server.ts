@@ -61,6 +61,32 @@ export const liveServer = (dataDir: string): Promise<LocalDiscovery | undefined>
 
 const starting = new Map<string, Promise<void>>();
 
+/** Keep the server ready from its long-lived MCP owner, never a short-lived vendor hook. */
+export const maintainLocalServer = (
+  ensure: () => Promise<void>,
+  intervalMs = 10_000,
+): (() => Promise<void>) => {
+  let pending: Promise<void> | undefined;
+  let stopped = false;
+  const check = () => {
+    if (stopped || pending) return;
+    pending = Promise.resolve()
+      .then(ensure)
+      .catch(() => undefined)
+      .finally(() => {
+        pending = undefined;
+      });
+  };
+  const timer = setInterval(check, intervalMs);
+  timer.unref();
+  check();
+  return async () => {
+    stopped = true;
+    clearInterval(timer);
+    await pending;
+  };
+};
+
 /** Make sure a local server is running, starting one if needed. */
 export const ensureLocalServer = (
   dataDir: string,

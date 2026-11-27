@@ -2,6 +2,22 @@
 // hello requests on every wake scan. Each window owns a separate client (INV-7/24/34). The cache
 // never resolves a caller: every tool invocation must first consume its own session proof.
 import type { QuorumClient } from '@quorum/adapter-mcp';
+import { loadHookState, loadPairing, type HookVendor } from '@quorum/adapter-hooks';
+
+/** Registered windows, never inferred from a hook's possibly short-lived shell parent. */
+export const registeredPairingWindows = async (dataDir: string, vendor: HookVendor) => {
+  const sessions = await loadPairing(dataDir);
+  const found: { key: string; attachment: string; window: string; activeAtMs: number }[] = [];
+  for (const [key, session] of Object.entries(sessions)) {
+    if (!key.startsWith(`${vendor}:`)) continue;
+    const state = await loadHookState(dataDir, session.attachment);
+    for (const [window, w] of Object.entries(state.windows ?? {})) {
+      // vendorPid can name cmd/PowerShell, not the vendor daemon. Its exit cannot retire a session.
+      found.push({ key, attachment: session.attachment, window, activeAtMs: w.activeAtMs ?? 0 });
+    }
+  }
+  return found.sort((a, b) => b.activeAtMs - a.activeAtMs);
+};
 
 export const createPairingClientCache = (
   connect: (attachment: string) => Promise<QuorumClient>,

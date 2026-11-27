@@ -5,6 +5,10 @@ Preliminary testing on November 6 with Codex 0.166.0 hit local HTTP 429 response
 15-second MCP startup timeouts and an identity-check error from `quorum stop`. The client-side
 feedback loop is documented in [COMPATIBILITY.md](COMPATIBILITY.md). Reinstall the rebuilt
 candidate and restart old vendor/MCP processes before retrying; this is not a passing exit run.
+The November 8 Codex-to-Codex trial exchanged a message, but Abyud's prompt hooks timed out after
+60 seconds despite command-side completion. The process-lifetime fix in the latest candidate
+must be installed and retested. This partial Codex-to-Codex evidence does not replace the required
+Claude-to-Codex run or establish that idle delivery and hook handling passed.
 The exit criteria remain in [PHASE_1B.md](PHASE_1B.md), with the accepted pairing design in
 [PAIRING.md](PAIRING.md) and decisions D-19 to D-21.
 

@@ -11,6 +11,8 @@ coverage/
 *.sqlite
 *.sqlite-*
 *.db
+docs/fable_audit/
+graphify-out/
 
 # OS / editor
 .DS_Store
