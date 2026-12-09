@@ -153,6 +153,8 @@ export const createPairingMcpServer = (deps: PairingMcpDependencies): McpServer 
           const page = await target.client.inbox(workspace, { limit: 50 });
           if (page.messages.length === 0) continue;
           messages.push(...page.messages);
+          // shortcut: acked just before this process writes the tool result (a crash in between loses
+          // the page); acking on the next call instead would make hooks show it twice. Revisit with M1.
           if (args.mark_read) await target.client.ack(workspace, page.next_after);
         }
         if (messages.length === 0) return text('No new messages.');

@@ -21,6 +21,8 @@ The exit criteria remain in [PHASE_1B.md](PHASE_1B.md), with the accepted pairin
   Keep explicit tool denials effective in both vendors. Also exercise nested code-mode MCP calls.
 
 - Finish the session-isolation and hook-state concurrency fixes and their automated regressions.
+  Hook-state saves now merge under a lock (audit V11, `adapter-hooks/test/state.test.ts`), and
+  hook mail is acknowledged only after it is shown (audit V1); both are in the candidate build.
 - Run `npm run check` on the final source. Record its result and the Node version. Supported
   runtime needs Node-API 10 (22.14+, 23.6+, or newer). Both laptops can use their existing
   compatible Node versions; they do not need to match. Record the actual versions and include

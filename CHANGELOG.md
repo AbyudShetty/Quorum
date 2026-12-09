@@ -14,8 +14,28 @@ All notable changes to this project are documented here. The format follows [Kee
   Tests cover real/fake contracts, authorization, rollback, restart, queue races and both vendors.
   Security: INV-7/8/11/12/20/25/30/34. See `docs/rfcs/ID_ROTATION.md`.
 
+- `docs/INVARIANT_TESTS.md`: which tests name each security invariant, with the invariants that
+  wait for a later phase marked (audit V15). `tests/repo/invariant-index.test.ts` keeps it in step
+  with `THREAT_MODEL.md` and checks every named test file exists. No invariant changed.
+- Draft RFC `docs/rfcs/LINK_SEND_OUTBOX.md` (blueprint M1-8): an optional client id on
+  `/v1/links/send` so pairing `quorum_send` can queue offline and retry without duplicates. Not
+  implemented; needs both maintainers (TEAM_PLAN §5.3).
+
 ### Fixed
 
+- Mail is no longer lost when a hook is killed before its output is shown (audit V1). Hooks, the
+  idle watcher and the Codex waker collect mail without acknowledging it and hand the caller an
+  `acknowledge` step: the CLI runs it after printing, the Codex waker after the turn has started.
+  A hook killed before then leaves the mail unread, so the next hook offers it again
+  (at-least-once; a repeat is possible, a loss is not). Tests cover a killed hook, a repeated offer
+  and the acknowledged state. `quorum_inbox` (MCP) still acknowledges as it returns its result.
+  `quorum serve` accepts `openRequestsPerMinute` for tests (default unchanged, 120).
+  Security: INV-20 (nothing lost), INV-9 unchanged (framing).
+- Hook state is no longer lost when hooks of one attachment save at once (audit V11). A save
+  re-reads the state file under a file lock and writes only the fields this process changed since
+  it loaded it, so a window or session another hook added in the meantime survives; the heartbeat
+  time never moves backwards. Tests cover a stale copy, eight parallel saves and the field merge.
+  No caller changes. Security: INV-25 unchanged (private data directory).
 - Windows hook process lifetime: the long-lived MCP process now starts and recovers the local
   home; short-lived vendor hooks wait for readiness without spawning detached descendants that
   managed command runners may keep waiting for. Explicit `quorum stop` pauses background recovery

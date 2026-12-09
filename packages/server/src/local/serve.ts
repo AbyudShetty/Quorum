@@ -38,6 +38,11 @@ export interface LocalServerOptions {
    * With remote access on, the default is never: other machines cannot start the server again.
    */
   idleShutdownMs?: number;
+  /**
+   * Requests per minute allowed without a token (the identity check, bootstrap). Default 120.
+   * Raised in tests that make many connections in one minute; real servers keep the default.
+   */
+  openRequestsPerMinute?: number;
   /** Agent address host part. Default: this computer's name. */
   machine?: string;
   /** Owner human name. Default: the OS user name. */
@@ -190,6 +195,9 @@ export const startLocalServer = async (options: LocalServerOptions = {}): Promis
       mode: 'local',
       bootstrap,
       port: () => port,
+      ...(options.openRequestsPerMinute
+        ? { openRequestsPerMinute: options.openRequestsPerMinute }
+        : {}),
       ...(frontEnd ? { publicUrl: frontEnd.public_url } : {}),
       relay: () => relayHome,
       onActivity: () => {

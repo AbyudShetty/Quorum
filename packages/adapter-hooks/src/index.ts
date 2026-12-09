@@ -14,11 +14,13 @@ export {
   neatMail,
   RELEASED_INTRO,
   MCP_WINDOW_PREFIX,
+  type Acknowledge,
   type HookClient,
   type HookContext,
   type HookEvent,
   type HookResult,
   type HookVendor,
+  type Offers,
   MAX_CONTEXT_CHARS,
   runHook,
 } from './hooks.js';
@@ -29,6 +31,7 @@ export {
   isMailHeld,
   isWatcher,
   loadHookState,
+  mergeHookState,
   saveHookState,
 } from './state.js';
 export {

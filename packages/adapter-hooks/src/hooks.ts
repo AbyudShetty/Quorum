@@ -68,6 +68,8 @@ export type HookClient = Pick<
 };
 
 export interface HookContext {
+  /** Set by `runHook`: where mail collected for this run leaves its acknowledgement. */
+  offers?: Offers;
   vendor: HookVendor;
   event: HookEvent;
   /** The vendor's stdin JSON (already parsed); anything else is treated as empty. */
@@ -87,9 +89,20 @@ export interface HookContext {
   holdMail?: boolean;
 }
 
+/**
+ * Mail is acknowledged only once it has been handed over (audit V1): a hook collects it, the
+ * caller shows it, then calls the function it was given. A hook killed before that leaves the mail
+ * unread, and it comes again with the next hook (delivery is at-least-once).
+ */
+export type Acknowledge = () => Promise<void>;
+/** Where `collectMail` leaves the acknowledgement for the caller to run after showing the mail. */
+export type Offers = Acknowledge[];
+
 export interface HookResult {
   /** What to print on stdout (JSON for the vendor), or '' for nothing. */
   stdout: string;
+  /** Call after `stdout` is printed: it acknowledges the mail that `stdout` carries. */
+  acknowledge?: Acknowledge;
 }
 
 const NOTHING: HookResult = { stdout: '' };
@@ -127,13 +140,16 @@ const displayOf = (attachment: AttachmentInfo) => {
 /**
  * Unread mail for this window, as much as fits in `maxChars` once framed; acknowledged up to the
  * last message returned, so the rest comes with the next hook. The caller shows it (framed, or as
- * neat lines where a person sees it); acknowledging after reading keeps delivery at-least-once.
+ * neat lines where a person sees it). With `offers`, nothing is acknowledged here: the
+ * acknowledgements are pushed on it for the caller to run once the mail has been handed over, so a
+ * hook killed before that loses nothing (audit V1). Without it, mail is acknowledged at once.
  */
 export const collectMail = async (
   client: HookClient,
   attachment: AttachmentInfo,
   workspaces: readonly string[],
   maxChars: number,
+  offers?: Offers,
 ): Promise<DeliveredEnvelope[]> => {
   const display = displayOf(attachment);
   const shown: DeliveredEnvelope[] = [];
@@ -151,7 +167,11 @@ export const collectMail = async (
       }
       lastShown = message.seq;
     }
-    if (lastShown !== undefined) await client.ack(workspace, lastShown);
+    if (lastShown !== undefined) {
+      const seq = lastShown;
+      if (offers) offers.push(() => client.ack(workspace, seq));
+      else await client.ack(workspace, seq);
+    }
     if (!fits(shown)) break;
   }
   return shown;
@@ -186,8 +206,13 @@ export const deliverMail = async (
   workspaces: readonly string[],
   maxChars: number,
   intro?: string,
+  offers?: Offers,
 ): Promise<string> =>
-  framedMail(await collectMail(client, attachment, workspaces, maxChars), attachment, intro);
+  framedMail(
+    await collectMail(client, attachment, workspaces, maxChars, offers),
+    attachment,
+    intro,
+  );
 
 // --- asking before mail is read (DECISIONS D-18) --------------------------------------------
 // When a session starts or resumes with mail waiting, the person is asked first; the agent is told
@@ -425,6 +450,8 @@ const onSessionStart = async (client: HookClient, context: HookContext, state: H
     context.attachment,
     context.attachment.workspaces,
     context.maxContextChars ?? MAX_CONTEXT_CHARS,
+    undefined,
+    context.offers,
   );
   return contextOutput(context.event, [intro, warning, mail].filter(Boolean).join('\n\n'));
 };
@@ -447,6 +474,7 @@ const whileHeld = async (
         context.attachment.workspaces,
         context.maxContextChars ?? MAX_CONTEXT_CHARS,
         RELEASED_INTRO,
+        context.offers,
       ),
     );
   }
@@ -524,7 +552,9 @@ const onSessionEnd = async (client: HookClient, context: HookContext, state: Hoo
 };
 
 /** Run one hook. Never throws: the agent must keep working whatever happens here. */
-export const runHook = async (context: HookContext): Promise<HookResult> => {
+export const runHook = async (given: HookContext): Promise<HookResult> => {
+  const offers: Offers = [];
+  const context: HookContext = { ...given, offers };
   let client: HookClient;
   try {
     client = await context.connect();
@@ -574,6 +604,8 @@ export const runHook = async (context: HookContext): Promise<HookResult> => {
           context.attachment,
           context.attachment.workspaces,
           context.maxContextChars ?? MAX_CONTEXT_CHARS,
+          undefined,
+          context.offers,
         );
         result = contextOutput(context.event, mail);
         break;
@@ -592,6 +624,15 @@ export const runHook = async (context: HookContext): Promise<HookResult> => {
     await saveHookState(context.dataDir, context.attachment.attachment, state).catch(
       () => undefined,
     );
+  }
+  // Only what is actually printed can be acknowledged: if the hook shows nothing, the mail stays.
+  if (offers.length > 0 && result.stdout) {
+    return {
+      ...result,
+      acknowledge: async () => {
+        for (const acknowledge of offers) await acknowledge();
+      },
+    };
   }
   return result;
 };

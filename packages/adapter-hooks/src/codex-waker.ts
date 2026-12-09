@@ -20,6 +20,7 @@ import {
   MAX_CONTEXT_CHARS,
   MCP_WINDOW_PREFIX,
   IDLE_WAKE_INTRO,
+  type Offers,
 } from './hooks.js';
 import { type HookWindow, isMailHeld, loadHookState } from './state.js';
 import type { WatchClient } from './watch.js';
@@ -103,11 +104,14 @@ export const startCodexWaker = (options: CodexWakerOptions): Promise<CodexWaker>
       // No probe at start: asking the server for a wake can use up a grant (and the mail with it).
       const decision = await client.requestWake(workspace);
       if (!decision.wake) return false;
-      const mail = await collectMail(client, attachment, [workspace], MAX_CONTEXT_CHARS);
+      const offers: Offers = [];
+      const mail = await collectMail(client, attachment, [workspace], MAX_CONTEXT_CHARS, offers);
       if (mail.length === 0) return false;
       // The framed mail goes into the thread's history, not into the person's prompt box; the
       // agent starts its reply by showing the person the mail (like Claude Code's idle wake).
       await codex.startTurn(threadId, framedMail(mail, attachment, IDLE_WAKE_INTRO));
+      // Acknowledged only once the turn has started: a failed start leaves the mail unread (V1).
+      for (const acknowledge of offers) await acknowledge();
       return true;
     });
 

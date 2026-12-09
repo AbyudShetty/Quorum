@@ -1924,6 +1924,7 @@ const pairingHook = async (
       refresh: () => watchRefresh(vendor, dataDir, key, saved, client),
     });
     if (woke.output) env.err(`${woke.output}\n`);
+    await woke.acknowledge?.().catch(() => undefined); // shown: now the mail counts as read (V1)
     return woke.exitCode;
   }
   const client = await connect(env, session.attachment, {
@@ -1955,6 +1956,7 @@ const pairingHook = async (
     }
   }
   if (stdout) env.out(`${stdout}\n`);
+  await result.acknowledge?.().catch(() => undefined); // printed: now the mail counts as read (V1)
   return 0;
 };
 
@@ -2187,6 +2189,7 @@ const hook = async (args: string[], env: CliEnv): Promise<number> => {
       connect: () => connect(env, info.attachment, { autoStart: false }),
     });
     if (woke.output) env.err(`${woke.output}\n`);
+    await woke.acknowledge?.().catch(() => undefined); // shown: now the mail counts as read (V1)
     return woke.exitCode;
   }
   const result = await runHook({
@@ -2200,5 +2203,6 @@ const hook = async (args: string[], env: CliEnv): Promise<number> => {
       connect(env, info.attachment, { autoStart: event === 'session-start' || event === 'prompt' }),
   });
   if (result.stdout) env.out(`${result.stdout}\n`);
+  await result.acknowledge?.().catch(() => undefined); // printed: now the mail counts as read (V1)
   return 0;
 };

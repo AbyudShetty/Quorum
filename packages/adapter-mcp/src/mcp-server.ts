@@ -232,6 +232,8 @@ export const createQuorumMcpServer = (deps: McpDependencies): McpServer => {
         const ownMachine = attachment.agent.split('@')[1];
         const display = ownMachine ? { ownMachine } : {};
         const framed = frameDelivery(page.messages, display);
+        // shortcut: acked just before this process writes the tool result (a crash in between loses
+        // the page); acking on the next call instead would make hooks show it twice. Revisit with M1.
         if (args.mark_read) {
           await client.ack(workspace, page.next_after); // the server starts the next read here
         }

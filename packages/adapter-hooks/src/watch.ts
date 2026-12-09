@@ -11,11 +11,13 @@
 import { randomBytes } from 'node:crypto';
 import { type AttachmentInfo, IdentityError } from '@quorum/adapter-mcp';
 import {
+  type Acknowledge,
   collectMail,
   framedMail,
   type HookClient,
   IDLE_WAKE_INTRO,
   MAX_CONTEXT_CHARS,
+  type Offers,
 } from './hooks.js';
 import { claimWatcher, isMailHeld, isWatcher, loadHookState } from './state.js';
 
@@ -53,6 +55,8 @@ export interface WatchResult {
   /** 2 = wake the session with `output`; 0 = stand down quietly. */
   exitCode: 0 | 2;
   output: string;
+  /** Call after `output` is printed: it acknowledges the mail that `output` carries (audit V1). */
+  acknowledge?: Acknowledge;
 }
 
 const STAND_DOWN: WatchResult = { exitCode: 0, output: '' };
@@ -141,9 +145,16 @@ export const watchForMail = async (context: WatchContext): Promise<WatchResult> 
       if (decision.reason === 'mode_off') return STAND_DOWN;
       if (!decision.wake) continue;
       const attachment = { ...context.attachment, workspaces };
-      const mail = await collectMail(client, attachment, [workspace], MAX_CONTEXT_CHARS);
+      const offers: Offers = [];
+      const mail = await collectMail(client, attachment, [workspace], MAX_CONTEXT_CHARS, offers);
       if (mail.length > 0) {
-        return { exitCode: 2, output: framedMail(mail, attachment, IDLE_WAKE_INTRO) };
+        return {
+          exitCode: 2,
+          output: framedMail(mail, attachment, IDLE_WAKE_INTRO),
+          acknowledge: async () => {
+            for (const acknowledge of offers) await acknowledge();
+          },
+        };
       }
     }
     return undefined;

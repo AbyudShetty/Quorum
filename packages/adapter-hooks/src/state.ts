@@ -1,7 +1,9 @@
 // What a hook remembers between runs (each hook is a short-lived process): which Quorum session
 // belongs to which vendor session, and when presence was last reported. Kept per attachment in the
-// private data directory; nothing secret. A lost update (two hooks at once) costs at most one extra
-// heartbeat or a session the server expires by itself.
+// private data directory; nothing secret. Several hooks of one attachment run at once (two windows,
+// a hook and `quorum mcp`), so a save re-reads the file under a lock and writes only the fields this
+// process changed since it loaded the state: a parallel change to another field or window survives
+// (audit V11).
 //
 // The idle watcher's claim is not in that file but in one of its own per vendor session: the Stop
 // hook and the watcher it starts run at the same moment, and the Stop hook's rewrite of the shared
@@ -10,7 +12,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { writePrivateFile } from '@quorum/local';
+import { withFileLock, writePrivateFile } from '@quorum/local';
 
 export interface HookState {
   /** Vendor session id → Quorum `sess_` id. */
@@ -60,7 +62,16 @@ const safe = (id: string): string => id.replaceAll(/[^A-Za-z0-9_-]/g, '_');
 const statePath = (dataDir: string, attachment: string): string =>
   join(dataDir, 'hooks', `${safe(attachment)}.json`);
 
+/** The state as loaded, per object handed out, so a save can tell what this process changed. */
+const loaded = new WeakMap<HookState, string>();
+
 export const loadHookState = async (dataDir: string, attachment: string): Promise<HookState> => {
+  const state = await readHookState(dataDir, attachment);
+  loaded.set(state, JSON.stringify(state));
+  return state;
+};
+
+const readHookState = async (dataDir: string, attachment: string): Promise<HookState> => {
   try {
     const parsed = JSON.parse(await readFile(statePath(dataDir, attachment), 'utf8')) as unknown;
     if (typeof parsed !== 'object' || parsed === null) return { sessions: {} };
@@ -109,9 +120,51 @@ export const loadHookState = async (dataDir: string, attachment: string): Promis
   }
 };
 
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** Apply to `current` what changed from `base` to `next`, field by field. */
+export const mergeHookState = (base: HookState, next: HookState, current: HookState): HookState => {
+  const merged: HookState = structuredClone(current);
+  for (const key of new Set([...Object.keys(base.sessions), ...Object.keys(next.sessions)])) {
+    if (base.sessions[key] === next.sessions[key]) continue;
+    const value = next.sessions[key];
+    if (value === undefined) Reflect.deleteProperty(merged.sessions, key);
+    else merged.sessions[key] = value;
+  }
+  const baseWindows = base.windows ?? {};
+  const nextWindows = next.windows ?? {};
+  const windows: Record<string, HookWindow> = { ...merged.windows };
+  for (const id of new Set([...Object.keys(baseWindows), ...Object.keys(nextWindows)])) {
+    const before = baseWindows[id];
+    const after = nextWindows[id];
+    if (same(before, after)) continue;
+    if (after === undefined) {
+      Reflect.deleteProperty(windows, id);
+      continue;
+    }
+    const target: Record<string, unknown> = { ...(windows[id] ?? after) };
+    const was = (before ?? {}) as unknown as Record<string, unknown>;
+    const now = after as unknown as Record<string, unknown>;
+    for (const field of new Set([...Object.keys(was), ...Object.keys(now)])) {
+      if (same(was[field], now[field])) continue;
+      if (now[field] === undefined) Reflect.deleteProperty(target, field);
+      else target[field] = now[field];
+    }
+    windows[id] = target as unknown as HookWindow;
+  }
+  if (Object.keys(windows).length > 0) merged.windows = windows;
+  else Reflect.deleteProperty(merged, 'windows');
+  if (base.lastHeartbeatMs !== next.lastHeartbeatMs && next.lastHeartbeatMs !== undefined) {
+    merged.lastHeartbeatMs = Math.max(next.lastHeartbeatMs, current.lastHeartbeatMs ?? 0);
+  }
+  return merged;
+};
+
 /**
- * Save the state. The data directory must already exist (the server creates it private, INV-25);
- * only the `hooks` folder inside it is created here.
+ * Save the state. A state from `loadHookState` is merged into the file as it is now (only the
+ * fields changed since loading are written); any other state replaces the file. The data
+ * directory must already exist (the server creates it private, INV-25); only the `hooks` folder
+ * inside it is created here.
  */
 export const saveHookState = async (
   dataDir: string,
@@ -121,7 +174,24 @@ export const saveHookState = async (
   await mkdir(join(dataDir, 'hooks'), { mode: 0o700 }).catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
   });
-  await writePrivateFile(statePath(dataDir, attachment), `${JSON.stringify(state)}\n`);
+  await withFileLock(dataDir, `hooks-${safe(attachment)}`, async () => {
+    const snapshot = loaded.get(state);
+    const toWrite =
+      snapshot === undefined
+        ? state
+        : mergeHookState(
+            JSON.parse(snapshot) as HookState,
+            state,
+            await readHookState(dataDir, attachment),
+          );
+    await writePrivateFile(
+      statePath(dataDir, attachment),
+      `${JSON.stringify(toWrite)}
+`,
+    );
+    // The object now matches the file as this process last wrote it.
+    loaded.set(state, JSON.stringify(state));
+  });
 };
 
 const watcherPath = (dataDir: string, attachment: string, key: string): string =>
