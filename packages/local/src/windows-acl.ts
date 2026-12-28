@@ -14,8 +14,8 @@ const WHOAMI = join(system32, 'whoami.exe');
 const ICACLS = join(system32, 'icacls.exe');
 const POWERSHELL = join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 
-export const SYSTEM_SID = 'S-1-5-18';
-export const ADMINISTRATORS_SID = 'S-1-5-32-544';
+const SYSTEM_SID = 'S-1-5-18';
+const ADMINISTRATORS_SID = 'S-1-5-32-544';
 
 let userSid: Promise<string> | undefined;
 
@@ -52,7 +52,7 @@ export interface AllowEntry {
  * The "allow" entries on `path`. The path is passed through the environment, never spliced into
  * the script, so unusual folder names cannot inject PowerShell.
  */
-export const allowEntries = async (path: string): Promise<AllowEntry[]> => {
+const allowEntries = async (path: string): Promise<AllowEntry[]> => {
   // Plain .NET (no Get-Acl), so no PowerShell module has to load; rules come back as SIDs.
   const script = [
     "$ErrorActionPreference='Stop';",
@@ -77,7 +77,7 @@ export const allowEntries = async (path: string): Promise<AllowEntry[]> => {
 };
 
 /** The SIDs allowed on a private directory. */
-export const privateSids = (userSid: string): string[] => [userSid, SYSTEM_SID, ADMINISTRATORS_SID];
+const privateSids = (userSid: string): string[] => [userSid, SYSTEM_SID, ADMINISTRATORS_SID];
 
 /** Entries for anyone other than the private SIDs. */
 export const otherEntries = async (path: string, userSid: string): Promise<AllowEntry[]> =>

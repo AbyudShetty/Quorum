@@ -55,6 +55,7 @@ export {
   startSession,
   type StartSessionOptions,
 } from './session.js';
+export { createReplyHooks, type ReplyHooks, type RequestId } from './after-reply.js';
 export { type FlushResult, Outbox, type QueuedMessage, type SendFn } from './outbox.js';
 export {
   collectDeviceLogin,

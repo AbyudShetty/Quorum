@@ -17,20 +17,47 @@ All notable changes to this project are documented here. The format follows [Kee
 - `docs/INVARIANT_TESTS.md`: which tests name each security invariant, with the invariants that
   wait for a later phase marked (audit V15). `tests/repo/invariant-index.test.ts` keeps it in step
   with `THREAT_MODEL.md` and checks every named test file exists. No invariant changed.
+- `docs/PHASE_1B_STEP7_INVENTORY.md`: every `quorum` command with its pairing replacement and a
+  keep/remove proposal for Phase 1b step 7, for Abyud to confirm after the exit run.
+- Draft RFC `docs/rfcs/PAIRING_SIGNING_WORDING.md` (audit V12): `PAIRING.md` says server-to-server
+  requests are signed; they are authenticated by mutual TLS. Wording only, for both maintainers.
 - Draft RFC `docs/rfcs/LINK_SEND_OUTBOX.md` (blueprint M1-8): an optional client id on
   `/v1/links/send` so pairing `quorum_send` can queue offline and retry without duplicates. Not
   implemented; needs both maintainers (TEAM_PLAN §5.3).
+
+- Before upgrading an existing database to a newer schema, the server keeps a consistent copy
+  next to it (`quorum.db.pre-v<N>`, SQLite `VACUUM INTO`, owner-only; blueprint M1-5). A failed
+  migration or a rollback to the older Quorum then costs no data. A new database is not copied,
+  and an existing copy for the same version is never replaced. Security: INV-8 (history kept),
+  INV-25 (owner-only).
+
+### Changed
+
+- The server's 2,686-line service file is split for size (audit V9) into three layers:
+  `service/quorum-core.ts` (plumbing, tokens, sign-in, join codes, workspaces, attachments),
+  `service/quorum-base.ts` (sessions, messages, presence) and `service/quorum.ts` (`Quorum`, session
+  pairing). `quorum.ts` still exports the same names, so no caller changed.
+  No behaviour change; the full suite passes unchanged. Constants and helpers used only inside
+  their own file are no longer exported (server, CLI, local, adapter-mcp).
+- `npm run format` and `format:check` skip `testing/` while scanning (`"!testing/**"`): a probe
+  folder left there with an owner-only ACL made `npm run check` fail with EPERM before any check
+  ran. `.rederive/` (local tool output) is ignored too.
 
 ### Fixed
 
 - Mail is no longer lost when a hook is killed before its output is shown (audit V1). Hooks, the
   idle watcher and the Codex waker collect mail without acknowledging it and hand the caller an
-  `acknowledge` step: the CLI runs it after printing, the Codex waker after the turn has started.
+  `acknowledge` step: the CLI runs it after printing (once its output has left the process, as
+  pipes can be asynchronous on Windows), the Codex waker after the turn has started.
   A hook killed before then leaves the mail unread, so the next hook offers it again
   (at-least-once; a repeat is possible, a loss is not). Tests cover a killed hook, a repeated offer
-  and the acknowledged state. `quorum_inbox` (MCP) still acknowledges as it returns its result.
+  and the acknowledged state. `quorum_inbox` (both MCP servers) now marks mail read only after the transport has written the reply carrying it; a JSON-RPC error or failed write leaves the mail unread, and a pairing read that fails part-way no longer marks earlier link workspaces read.
   `quorum serve` accepts `openRequestsPerMinute` for tests (default unchanged, 120).
   Security: INV-20 (nothing lost), INV-9 unchanged (framing).
+- A message too long for a hook to show is no longer marked read. The hook shows its start with a
+  note to read it with `quorum_inbox`, which, before this fix, could not return it (it had been
+  acknowledged), so the rest of the text was unreachable. It now stays unread until
+  `quorum_inbox` returns it whole; nothing after it is acknowledged past it. Security: INV-20.
 - Hook state is no longer lost when hooks of one attachment save at once (audit V11). A save
   re-reads the state file under a file lock and writes only the fields this process changed since
   it loaded it, so a window or session another hook added in the meantime survives; the heartbeat

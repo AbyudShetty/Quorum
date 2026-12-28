@@ -76,6 +76,19 @@ is dated November 8 at 02:52 IST; it replaces November 6's `cd3c0673...` build a
 The earlier 911/958/993/1001-test results and checksums describe older builds. Do not identify the candidate
 by its `0.1.0` filename alone. The expanded GitHub CI matrix must pass before release.
 
+## December 9 rebuild
+
+Rebuilt with `npm run pack:release` after the audit follow-up (V1 offer-then-acknowledge for hooks,
+the idle watcher, the Codex waker and `quorum_inbox`; V11 hook-state merge; V9 service split; cut
+messages left unread; a database copy before schema upgrades). `npm run check` passed on Windows x64, Node 25.2.0: 1058 passed, 33 skipped.
+The mixed-runtime pairs and install-path checks above were not rerun for this build.
+
+SHA-256 (supersedes `f77c379c…`):
+
+```text
+6e747d68ba3d26b576c69df89af246a2cdb82dc6f42a632d221c2d01a34d07ab
+```
+
 ## Remaining gates
 
 The preliminary November 6 Codex 0.166.0 run hit the local HTTP 429 feedback loop described in

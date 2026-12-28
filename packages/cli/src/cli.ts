@@ -65,6 +65,7 @@ import {
   targetOf,
   type CredentialStore,
   createPairingMcpServer,
+  createReplyHooks,
   createQuorumMcpServer,
   frameMessages,
   senderResolver,
@@ -132,6 +133,11 @@ import { createPairingClientCache, registeredPairingWindows } from './pairing-cl
 export interface CliEnv {
   out: (text: string) => void;
   err: (text: string) => void;
+  /**
+   * Resolves once everything written with `out` and `err` has left this process (pipes can be
+   * asynchronous on Windows). Mail is acknowledged only after it (audit V1). Tests leave it out.
+   */
+  flush?: () => Promise<void>;
   store: CredentialStore;
   dataDir?: string;
   /** Folder `attach` uses when none is given. Default: the process's working directory. */
@@ -664,7 +670,7 @@ const stop = async (args: string[], env: CliEnv): Promise<number> => {
 };
 
 /** The loopback port remote access uses unless another is given (the front end forwards here). */
-export const DEFAULT_REMOTE_PORT = 7420;
+const DEFAULT_REMOTE_PORT = 7420;
 
 /** The relay Quorum runs for everyone (D-18); `--relay` or QUORUM_RELAY name another one. */
 export const HOSTED_RELAY: string = DEFAULT_RELAY;
@@ -1533,8 +1539,10 @@ const pairingMcp = async (vendor: HookVendor, env: CliEnv): Promise<number> => {
     const client = await clients.get(attachment, window, JSON.stringify(saved.server ?? null));
     return { client, attachment: linkedAttachment(saved, (await client.links()).links) };
   };
+  const replies = createReplyHooks();
   const server = createPairingMcpServer({
     prefix: vendor === 'codex' ? '$' : '/',
+    replies,
     resolve: async (call) => {
       const bound = await resolvePairingToolCall(dataDir, call.tool, call.args, vendor);
       return bound ? targetOf(bound.attachment, bound.window) : undefined;
@@ -1609,7 +1617,7 @@ const pairingMcp = async (vendor: HookVendor, env: CliEnv): Promise<number> => {
   process.stdin.once('end', () => {
     void goodbye().finally(() => process.exit(0));
   });
-  await serveStdio(server);
+  await serveStdio(server, replies);
   return 0;
 };
 
@@ -1627,8 +1635,10 @@ const mcp = async (args: string[], env: CliEnv): Promise<number> => {
   const dataDir = dataDirOf(env);
   const client = await connect(env, info.attachment);
   const window = await mcpWindow(env, client, info, dataDir);
+  const replies = createReplyHooks();
   const server = createQuorumMcpServer({
     client,
+    replies,
     outbox: new Outbox(dataDir, info.attachment),
     attachment: info,
     ...(window.session ? { session: window.session } : {}),
@@ -1667,7 +1677,7 @@ const mcp = async (args: string[], env: CliEnv): Promise<number> => {
   process.stdin.once('end', () => {
     void goodbye().finally(() => process.exit(0));
   });
-  await serveStdio(server);
+  await serveStdio(server, replies);
   return 0;
 };
 
@@ -1924,6 +1934,7 @@ const pairingHook = async (
       refresh: () => watchRefresh(vendor, dataDir, key, saved, client),
     });
     if (woke.output) env.err(`${woke.output}\n`);
+    await env.flush?.();
     await woke.acknowledge?.().catch(() => undefined); // shown: now the mail counts as read (V1)
     return woke.exitCode;
   }
@@ -1956,6 +1967,7 @@ const pairingHook = async (
     }
   }
   if (stdout) env.out(`${stdout}\n`);
+  await env.flush?.();
   await result.acknowledge?.().catch(() => undefined); // printed: now the mail counts as read (V1)
   return 0;
 };
@@ -1964,7 +1976,7 @@ const pairingHook = async (
 const setupMarker = (dataDir: string): string => join(dataDir, 'setup.json');
 
 /** Raised whenever setup writes something new, so an updated Quorum sets itself up again. */
-export const SETUP_REVISION = 6;
+const SETUP_REVISION = 6;
 
 /**
  * `quorum setup [--quiet]` (D-20, PAIRING.md §4): Quorum in every Claude Code and Codex session.
@@ -2189,6 +2201,7 @@ const hook = async (args: string[], env: CliEnv): Promise<number> => {
       connect: () => connect(env, info.attachment, { autoStart: false }),
     });
     if (woke.output) env.err(`${woke.output}\n`);
+    await env.flush?.();
     await woke.acknowledge?.().catch(() => undefined); // shown: now the mail counts as read (V1)
     return woke.exitCode;
   }
@@ -2203,6 +2216,7 @@ const hook = async (args: string[], env: CliEnv): Promise<number> => {
       connect(env, info.attachment, { autoStart: event === 'session-start' || event === 'prompt' }),
   });
   if (result.stdout) env.out(`${result.stdout}\n`);
+  await env.flush?.();
   await result.acknowledge?.().catch(() => undefined); // printed: now the mail counts as read (V1)
   return 0;
 };

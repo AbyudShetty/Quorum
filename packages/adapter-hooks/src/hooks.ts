@@ -161,10 +161,12 @@ export const collectMail = async (
     for (const message of page.messages as DeliveredEnvelope[]) {
       if (!fits([...shown, message])) {
         if (shown.length > 0) break;
-        shown.push(shortened(message, Math.max(200, maxChars - 400))); // one huge message: cut it
-      } else {
-        shown.push(message);
+        // One message too big to show: show its start and leave it unread, so quorum_inbox (as the
+        // cut note says) returns it whole; nothing after it is acknowledged past it either.
+        shown.push(shortened(message, Math.max(200, maxChars - 400)));
+        break;
       }
+      shown.push(message);
       lastShown = message.seq;
     }
     if (lastShown !== undefined) {

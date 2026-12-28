@@ -1,6 +1,6 @@
 // The same EventStore rules must hold for every implementation (ARCHITECTURE §4): this suite
 // runs against the in-memory store and the SQLite store.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -13,8 +13,10 @@ import {
   type NewEvent,
   verifyChain,
 } from '@quorum/core';
+import Database from 'better-sqlite3';
 import { afterAll, describe, expect, it } from 'vitest';
 import { type Db, openDatabase, SCHEMA_VERSION, SqliteEventStore } from '../src/index.js';
+import { preMigrationCopy } from '../src/storage/database.js';
 
 const WS = 'ws_01J9Z8X7W6V5T4S3R2Q1P0N9M8';
 const OTHER = 'ws_01J9Z8X7W6V5T4S3R2Q1P0N9M9';
@@ -134,6 +136,35 @@ describe('SqliteEventStore specifics', () => {
     db.pragma(`user_version = ${String(SCHEMA_VERSION + 1)}`);
     db.close();
     expect(() => openDatabase(file)).toThrow(/newer than this Quorum supports/);
+  });
+
+  it('keeps a copy of an existing database before upgrading it, and only then (M1-5)', async () => {
+    const file = join(tempDir(), 'quorum.db');
+    const fresh = open(file);
+    expect(existsSync(preMigrationCopy(file, SCHEMA_VERSION))).toBe(false); // new: nothing to keep
+    await appendNew(new SqliteEventStore(fresh), WS, [input('before the upgrade')]);
+    // Turn it back into the previous version: undo exactly the latest migration.
+    fresh.exec('DROP TABLE quorum_id_rotations');
+    fresh.pragma(`user_version = ${String(SCHEMA_VERSION - 1)}`);
+    fresh.close();
+    open(file).close();
+    const copyFile = preMigrationCopy(file, SCHEMA_VERSION);
+    expect(existsSync(copyFile)).toBe(true);
+    // Raw and read-only: opening it as a Quorum database would upgrade the copy too.
+    const copy = new Database(copyFile, { readonly: true });
+    expect(copy.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION - 1);
+    const kept = copy.prepare('SELECT payload FROM events WHERE workspace = ?').all(WS) as {
+      payload: string;
+    }[];
+    expect(kept.map((row) => (JSON.parse(row.payload) as { text: string }).text)).toEqual([
+      'before the upgrade',
+    ]);
+    copy.close();
+    if (process.platform !== 'win32') expect(statSync(copyFile).mode & 0o077).toBe(0);
+    // Opening again (now current) neither copies nor replaces the kept copy.
+    const size = statSync(copyFile).size;
+    open(file).close();
+    expect(statSync(copyFile).size).toBe(size);
   });
 
   it('uses WAL with full sync, so committed events survive a crash', () => {

@@ -13,8 +13,8 @@
   ],
   "scripts": {
     "lint": "eslint .",
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
+    "format": "prettier --write . \"!testing/**\"",
+    "format:check": "prettier --check . \"!testing/**\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "build": "tsc -b config/tsconfig.build.json",
     "test": "vitest run --config config/vitest.config.ts",

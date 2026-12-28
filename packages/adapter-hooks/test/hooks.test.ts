@@ -286,6 +286,24 @@ describe('Claude Code and Codex hooks', () => {
     expect(two?.hookSpecificOutput?.additionalContext).toContain('second');
   });
 
+  it('leaves a message too big to show unread, so quorum_inbox can return it whole', async () => {
+    const sender = await attach('huge-from', 'codex', 'off');
+    const receiver = await attach('huge-to', 'claude-code', 'off');
+    await hook(receiver, 'post-tool'); // earlier tests' broadcasts reach every agent: read them first
+    await note(sender, [receiver.agent], `huge ${'h'.repeat(3000)} tail-end`);
+    await note(sender, [receiver.agent], 'small after');
+    const shown = parse((await hook(receiver, 'post-tool', {}, { maxContextChars: 1500 })).stdout);
+    const context = shown?.hookSpecificOutput?.additionalContext ?? '';
+    expect(context).toContain('[cut: read message');
+    expect(context).not.toContain('tail-end');
+    expect(context).not.toContain('small after');
+    // Still unread: the whole message (and the one after it) are there for quorum_inbox.
+    const unread = await (await connectAs(receiver)()).inbox(workspace, { limit: 10 });
+    const texts = unread.messages.map((m) => (m.body as { text?: string }).text ?? '');
+    expect(texts.some((t) => t.endsWith('tail-end'))).toBe(true);
+    expect(texts).toContain('small after');
+  });
+
   it('warns the human (not the model) when the identity check fails, and never breaks the agent', async () => {
     const info = await attach('broken', 'claude-code', 'off');
     const failing = (error: Error) => () =>
@@ -373,6 +391,19 @@ describe('idle-wake watcher (spike S1, INV-29)', () => {
     expect(woke.output.startsWith(IDLE_WAKE_INTRO)).toBe(true);
     expect(woke.output).toMatch(/<<quorum [0-9a-f]{16}>>/);
     expect(woke.output).toContain(`${sender.agent.replace('agent:', '')}:\n\n  are you there?`);
+    // Audit V1: unread until the CLI has printed the wake and acknowledges it. Read positions are
+    // per window: read as the watcher's window.
+    const reader = await connectAs(claude)();
+    reader.session = (await loadHookState(server.dataDir, claude.attachment)).sessions[
+      'idle-session'
+    ];
+    const texts = async () =>
+      (await reader.inbox(workspace, { limit: 50 })).messages.map(
+        (m) => (m.body as { text?: string }).text,
+      );
+    expect(await texts()).toContain('are you there?');
+    await woke.acknowledge?.();
+    expect(await texts()).not.toContain('are you there?');
   });
 
   it('started with the session, it waits for the window to be registered, then wakes it', async () => {
@@ -485,6 +516,38 @@ describe('Codex idle wake through the Codex daemon', () => {
     expect(text).toMatch(/<<quorum [0-9a-f]{16}>>/);
     expect(text).toContain(
       `${sender.agent.replace('agent:', '')}:\n\n  please look at the failing test`,
+    );
+  });
+
+  it('leaves the mail unread when Codex fails to start the turn (audit V1)', async () => {
+    const sender = await attach('cx-fail-from', 'claude-code', 'off');
+    const codex = await attach('cx-fail-to', 'codex', 'direct');
+    await hook(codex, 'post-tool'); // older broadcasts out of the way
+    let attempts = 0;
+    const failing = (): Promise<CodexSessions> =>
+      Promise.resolve({
+        threadsIn: () => Promise.resolve([{ id: 'idle-f', status: 'idle' }]),
+        startTurn: () => {
+          attempts++;
+          return Promise.reject(new Error('daemon went away'));
+        },
+        close: () => undefined,
+      });
+    const waker = await startCodexWaker({
+      client: await connectAs(codex)(),
+      attachment: codex,
+      dataDir: server.dataDir,
+      openCodex: failing,
+      reconnectMs: 50,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await note(sender, [codex.agent], 'kept for later');
+    await until(() => attempts > 0);
+    await waker.stop();
+    expect(attempts).toBeGreaterThan(0);
+    const unread = await (await connectAs(codex)()).inbox(workspace, { limit: 10 });
+    expect(unread.messages.map((m) => (m.body as { text?: string }).text)).toContain(
+      'kept for later',
     );
   });
 

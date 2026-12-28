@@ -1,7 +1,13 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, describe, expect, it } from 'vitest';
-import { type AttachmentInfo, createQuorumMcpServer, INSTRUCTIONS, Outbox } from '../src/index.js';
+import {
+  type AttachmentInfo,
+  createQuorumMcpServer,
+  INSTRUCTIONS,
+  Outbox,
+  type ReplyHooks,
+} from '../src/index.js';
 import { connectAs, note, startWorld, type World } from './helpers.js';
 
 let world: World | undefined;
@@ -15,7 +21,11 @@ afterEach(async () => {
 
 const start = async (
   w: World,
-  extra: { beforeTool?: () => Promise<void>; mailHeld?: () => Promise<string | undefined> } = {},
+  extra: {
+    beforeTool?: () => Promise<void>;
+    mailHeld?: () => Promise<string | undefined>;
+    replies?: ReplyHooks;
+  } = {},
 ) => {
   const attachment: AttachmentInfo = {
     attachment: 'at_test',
@@ -33,7 +43,7 @@ const start = async (
     ...extra,
   });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverSide);
+  await server.connect(extra.replies ? extra.replies.wrap(serverSide) : serverSide);
   mcp = new Client({ name: 'test', version: '0' });
   await mcp.connect(clientSide);
   return mcp;
@@ -165,6 +175,26 @@ describe('quorum MCP server', () => {
       'To reply, pass the sender line without its final ":" to quorum_send, e.g. to: ["codex-web@abhijna"].',
     );
 
+    expect((await call(client, 'quorum_inbox')).text).toBe('No new messages.');
+  });
+
+  it('quorum_inbox marks mail read only after its reply is written (audit V1)', async () => {
+    world = await startWorld();
+    let held: (() => Promise<void>) | undefined;
+    // Hold back the work the reply would run, as if the process stopped before writing it.
+    const holding: ReplyHooks = {
+      after: (_id, work) => {
+        held = work;
+      },
+      wrap: (transport) => transport,
+    };
+    const client = await start(world, { replies: holding });
+    await peerSends(world, 'not yet read');
+    expect((await call(client, 'quorum_inbox')).text).toContain('not yet read');
+    expect(held).toBeTypeOf('function');
+    // Not acknowledged: the next read offers it again.
+    expect((await call(client, 'quorum_inbox')).text).toContain('not yet read');
+    await held?.();
     expect((await call(client, 'quorum_inbox')).text).toBe('No new messages.');
   });
 

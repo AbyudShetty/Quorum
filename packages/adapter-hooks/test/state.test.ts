@@ -4,7 +4,14 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { type HookWindow, loadHookState, mergeHookState, saveHookState } from '../src/index.js';
+import {
+  forgetMcpWindow,
+  type HookWindow,
+  loadHookState,
+  mergeHookState,
+  recordMcpWindow,
+  saveHookState,
+} from '../src/index.js';
 
 const dirs: string[] = [];
 const dataDir = async () => {
@@ -79,5 +86,28 @@ describe('hook state saves (audit V11)', () => {
       { sessions: {}, lastHeartbeatMs: 3 },
     );
     expect(merged.lastHeartbeatMs).toBe(3);
+  });
+
+  it('keeps the window of a hook when quorum mcp records and forgets its own at the same time', async () => {
+    const dir = await dataDir();
+    await saveHookState(dir, 'att', { sessions: {} });
+    const hook = await loadHookState(dir, 'att');
+    const recorded = recordMcpWindow(dir, 'att', {
+      id: S2,
+      label: 'claude@api-2',
+      vendorPid: 200,
+      selfPid: 300,
+    });
+    hook.sessions['window-a'] = S1;
+    hook.windows = { [S1]: W1 };
+    await Promise.all([recorded, saveHookState(dir, 'att', hook)]);
+    const both = await loadHookState(dir, 'att');
+    expect(both.windows?.[S1]).toEqual(W1);
+    expect(both.windows?.[S2]?.adoptedBy).toBe(300);
+    await forgetMcpWindow(dir, 'att', S2);
+    const after = await loadHookState(dir, 'att');
+    expect(after.windows?.[S2]).toBeUndefined();
+    expect(after.windows?.[S1]).toEqual(W1);
+    expect(after.sessions).toEqual({ 'window-a': S1 });
   });
 });

@@ -37,6 +37,18 @@ export const runFromProcess = async (argv: string[]): Promise<number> => {
 const processEnv = (command: string | undefined): CliEnv => ({
   out: (text) => process.stdout.write(text),
   err: (text) => process.stderr.write(text),
+  // A write's callback runs after every earlier write on that stream has been handed over.
+  flush: () =>
+    Promise.all(
+      [process.stdout, process.stderr].map(
+        (stream) =>
+          new Promise<void>((resolve) => {
+            stream.write('', () => {
+              resolve();
+            });
+          }),
+      ),
+    ).then(() => undefined),
   store: new KeychainCredentialStore(keychainService()),
   path: process.env.PATH ?? '',
   ...(process.env.QUORUM_RELAY ? { relay: process.env.QUORUM_RELAY } : {}),

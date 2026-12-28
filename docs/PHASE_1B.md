@@ -22,7 +22,7 @@ History: the first build (Tailscale/Cloudflare front ends, join codes) and the s
 | 1   | Hook exits on Windows (no forced exit; relay sockets dropped at once)                                                                                                               | ✅ built                                 |
 | 2   | Hooks catch typed commands: Claude Code `UserPromptExpansion`, Codex `UserPromptSubmit` (`$name`)                                                                                   | ✅ verified live 2026-10-13              |
 | 3   | The relay phone book: self-certifying short IDs, lookups, rate limits                                                                                                               | ✅ built (hosted relay: redeploy)        |
-| 4   | Server-to-server links: requests, approval, signed messages, retries                                                                                                                | ✅ built (server; INV-34)                |
+| 4   | Server-to-server links: requests, approval, messages over mutual TLS, retries                                                                                                       | ✅ built (server; INV-34)                |
 | 5   | The commands in the hooks; export                                                                                                                                                   | ✅ built                                 |
 | 6   | Install-time setup and `quorum uninstall`                                                                                                                                           | ✅ built                                 |
 | 7   | Remove the old commands (`attach`, `invite`, `join`, `remote`, …) and their docs                                                                                                    | held until exit run passes (D-19 review) |
@@ -64,3 +64,38 @@ Abyud's laptop. A Windows process-lifetime reproduction led to moving home start
 the persistent MCP process; short hooks no longer spawn background descendants. Manual stop
 pauses recovery until foreground use, and registered windows no longer depend on shell-parent
 PID liveness. The required mixed-vendor exit run and live confirmation of these fixes remain open.
+
+## Audit follow-up (2026-12-09)
+
+The Fable architecture audit (`docs/fable_audit/`) was checked against the code. Fixed before the
+exit run, with tests: mail shown by a hook is acknowledged only after it is printed or the Codex
+turn has started (V1; at-least-once), and hook-state saves merge under a lock so parallel hooks no
+longer erase each other's windows (V11). The server service is split into three files for size
+(V9, no behaviour change) and `INVARIANT_TESTS.md` maps each invariant to its tests (V15). Drafts
+awaiting both maintainers (TEAM_PLAN §5.3): [server-enforced link consent](rfcs/SERVER_ENFORCED_LINK_CONSENT.md)
+(V6), [refused and stuck outbox messages](rfcs/OUTBOX_REFUSED_AND_STUCK.md) (V5) and
+[offline queue for pairing sends](rfcs/LINK_SEND_OUTBOX.md) (M1-8). The audit's rooms, files,
+tasks and approvals milestones need the joint decisions BD-1 to BD-16 and are not started. The
+candidate must be rebuilt (`npm run pack:release`) before the exit run so it carries these fixes.
+
+Known limit: the server grants one idle wake per message (INV-29). If that wake's delivery fails
+(the watcher is killed before printing, or Codex refuses the turn), the mail stays unread and
+arrives with the session's next prompt, but it does not wake the idle session again. Changing
+this touches the wake budget and is left for a joint decision.
+
+Next, in order (any agent picking this up: AGENTS.md rules apply; humans run git):
+
+1. Install the December 9 candidate ([checksum](PHASE_1B_CANDIDATE.md)) on both laptops; deploy the
+   revised relay Worker.
+2. Run [PHASE_1B_EXIT_TEST.md](PHASE_1B_EXIT_TEST.md), including the Codex bypass-mode case (D-21).
+3. If it passes: step 7 above (remove the old commands and their docs; the
+   [inventory](PHASE_1B_STEP7_INVENTORY.md) lists each command for Abyud to confirm), then re-run
+   `npm run check`.
+4. Both maintainers review the three RFC drafts and the audit's BD-1 to BD-16; record the outcome
+   in DECISIONS.md before building rooms, files, tasks or approvals.
+
+Correction (audit V12): server-to-server messages are authenticated by the mutual TLS channel
+(the sending server's pinned client key, INV-34), not signed one by one; `PAIRING.md` §3 still
+says "signed" and needs the same correction through the RFC flow
+([draft](rfcs/PAIRING_SIGNING_WORDING.md)). Per-message signatures are
+INV-19, Phase 3.

@@ -1,4 +1,5 @@
 // SQLite setup and schema migrations (ARCHITECTURE §4).
+import { chmodSync, existsSync } from 'node:fs';
 import Database from 'better-sqlite3';
 
 export type Db = Database.Database;
@@ -194,7 +195,25 @@ const MIGRATIONS: readonly string[] = [
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
-const migrate = (db: Db): void => {
+/** Where the copy taken before upgrading `file` to `version` is kept. */
+export const preMigrationCopy = (file: string, version: number): string =>
+  `${file}.pre-v${String(version)}`;
+
+/**
+ * Before upgrading an existing database, keep a consistent copy of it next to it (blueprint
+ * M1-5): a migration that goes wrong, or a newer Quorum that has to be rolled back, then costs no
+ * data. An earlier copy for the same target version is kept as it is: it is the older state.
+ * Owner-only like the database itself (INV-25; on Windows the data directory's ACL applies).
+ */
+const copyBeforeMigrating = (db: Db, file: string, version: number): void => {
+  if (file === '' || file === ':memory:' || file.startsWith('file:')) return;
+  const copy = preMigrationCopy(file, version);
+  if (existsSync(copy)) return;
+  db.prepare('VACUUM INTO ?').run(copy);
+  if (process.platform !== 'win32') chmodSync(copy, 0o600);
+};
+
+const migrate = (db: Db, file: string): void => {
   const current = db.pragma('user_version', { simple: true }) as number;
   if (current > SCHEMA_VERSION) {
     // Fail closed: never run against a database written by a newer Quorum.
@@ -202,6 +221,7 @@ const migrate = (db: Db): void => {
       `the database schema is version ${String(current)}, newer than this Quorum supports (${String(SCHEMA_VERSION)}). Upgrade Quorum.`,
     );
   }
+  if (current > 0 && current < SCHEMA_VERSION) copyBeforeMigrating(db, file, SCHEMA_VERSION);
   for (let version = current; version < SCHEMA_VERSION; version++) {
     db.transaction(() => {
       db.exec(MIGRATIONS[version] ?? '');
@@ -229,7 +249,7 @@ export const openDatabase = (file: string): Db => {
     db.pragma('journal_mode = WAL');
     db.pragma('synchronous = FULL');
     db.pragma('foreign_keys = ON');
-    migrate(db);
+    migrate(db, file);
     return db;
   } catch (error) {
     db.close(); // don't leak the file handle when refusing to open

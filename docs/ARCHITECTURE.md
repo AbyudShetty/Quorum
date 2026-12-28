@@ -61,11 +61,11 @@ Properties:
 
 ## 4. Storage
 
-| Port              | Default adapter                                                                             | Notes                                                                                      |
-| ----------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `EventStore`      | SQLite via `better-sqlite3`, WAL mode, `synchronous=FULL` for the event table               | Single writer, append-only; schema migrations versioned and tested.                        |
-| `ProjectionStore` | Same SQLite DB                                                                              | Rebuildable.                                                                               |
-| `BlobStore`       | Content-addressed files: `blobs/sha256/ab/cd/<hash>`; atomic rename after hash verification | Resumable chunked upload (Phase 3); dedup free. File names come only from hashes (INV-27). |
+| Port              | Default adapter                                                                             | Notes                                                                                                                                             |
+| ----------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EventStore`      | SQLite via `better-sqlite3`, WAL mode, `synchronous=FULL` for the event table               | Single writer, append-only; schema migrations versioned and tested; an existing database is copied to `quorum.db.pre-v<N>` before it is upgraded. |
+| `ProjectionStore` | Same SQLite DB                                                                              | Rebuildable.                                                                                                                                      |
+| `BlobStore`       | Content-addressed files: `blobs/sha256/ab/cd/<hash>`; atomic rename after hash verification | Resumable chunked upload (Phase 3); dedup free. File names come only from hashes (INV-27).                                                        |
 
 Postgres is a second implementation of the same ports (later), validated by running **the same storage contract test suite** against both.
 

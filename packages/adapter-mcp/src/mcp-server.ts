@@ -11,6 +11,7 @@ import type { AttachmentInfo } from './attachment.js';
 import { ApiError, type QuorumClient, UnreachableError } from './client.js';
 import { frameDelivery, recipientFor, senderName } from './framing.js';
 import { sharedWorktreeNotice } from './session.js';
+import type { ReplyHooks } from './after-reply.js';
 import type { Outbox } from './outbox.js';
 
 /** Types an agent may send. `approval_decision` is human-only (INV-1); `heartbeat` is automatic. */
@@ -50,6 +51,8 @@ export interface McpDependencies {
   mailHeld?: () => Promise<string | undefined>;
   ids?: IdFactory;
   now?: () => Date;
+  /** Mark mail read only after the reply carrying it is written (audit V1); else at once. */
+  replies?: ReplyHooks;
 }
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
@@ -218,7 +221,7 @@ export const createQuorumMcpServer = (deps: McpDependencies): McpServer => {
         mark_read: z.boolean().default(true).describe('Advance past the messages returned.'),
       },
     },
-    async (args) => {
+    async (args, extra) => {
       try {
         await deps.beforeTool?.();
         const held = await deps.mailHeld?.();
@@ -232,10 +235,11 @@ export const createQuorumMcpServer = (deps: McpDependencies): McpServer => {
         const ownMachine = attachment.agent.split('@')[1];
         const display = ownMachine ? { ownMachine } : {};
         const framed = frameDelivery(page.messages, display);
-        // shortcut: acked just before this process writes the tool result (a crash in between loses
-        // the page); acking on the next call instead would make hooks show it twice. Revisit with M1.
         if (args.mark_read) {
-          await client.ack(workspace, page.next_after); // the server starts the next read here
+          // The server starts the next read here; once the reply is out when we can tell (V1).
+          const ack = () => client.ack(workspace, page.next_after);
+          if (deps.replies) deps.replies.after(extra.requestId, ack);
+          else await ack();
         }
         const first = page.messages[0];
         const reply = first
@@ -290,6 +294,7 @@ export const createQuorumMcpServer = (deps: McpDependencies): McpServer => {
 };
 
 /** Serve over stdio (how Claude Code and Codex launch it). */
-export const serveStdio = async (server: McpServer): Promise<void> => {
-  await server.connect(new StdioServerTransport());
+export const serveStdio = async (server: McpServer, replies?: ReplyHooks): Promise<void> => {
+  const transport = new StdioServerTransport();
+  await server.connect(replies ? replies.wrap(transport) : transport);
 };
