@@ -125,9 +125,9 @@ workflow are unchanged; install scripts remain disabled by `.npmrc`.
 | Fastify     | 5.12.8                 |
 | ip-address  | 10.7.6                 |
 | qs          | 6.17.1                 |
-| Vite        | 8.3.5                  |
+| Vite        | 8.4.6                  |
 | Zod         | 4.6.7                  |
-| minimatch   | 11.0.4                 |
+| minimatch   | 11.0.28                |
 
 The minimatch advisory's fix starts at version 11; the audit tool's suggested downgrade to
 ESLint 4 would break the existing tooling. Scoped overrides apply only under `eslint`,

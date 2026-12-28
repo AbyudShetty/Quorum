@@ -45,6 +45,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Security updates for the CI audit (`npm audit --audit-level=high`, 15 findings, 2 critical):
+  runtime `ws` 8.23.4 (pong memory exhaustion), `hono` 4.13.28 and `@hono/node-server` 2.2.0
+  (MCP SDK), `cross-spawn` 7.1.2 (Windows command injection; MCP SDK), `semver` 7.8.6 (Fastify);
+  development `vite` 8.4.6 (dev-server code execution). The scoped minimatch override moves from
+  11.0.4 to 11.0.28 (three advisories); same major, same APIs. No direct dependency added; the
+  only new transitive package is Vite's `napi-windows-process-start-time` (Vite maintainer).
+  `npm run check` passes; the audit reports 0 vulnerabilities.
+
 - Mail is no longer lost when a hook is killed before its output is shown (audit V1). Hooks, the
   idle watcher and the Codex waker collect mail without acknowledging it and hand the caller an
   `acknowledge` step: the CLI runs it after printing (once its output has left the process, as
